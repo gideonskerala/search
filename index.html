@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kerala Nearby: Schools, Hospitals & Hotels (5 km)</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    :root{--accent:#0b6fb9;--muted:#666;--card-bg:#fff;}
+    body{margin:0;font-family:Inter,system-ui,Arial;background:#f6fbff;color:#04243a;}
+    header{padding:14px 18px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #e6f0f8;background:rgba(255,255,255,0.9);position:sticky;top:0;z-index:100;}
+    header h1{font-size:16px;margin:0;}
+    .controls{margin-left:auto;display:flex;gap:8px;align-items:center;}
+    input[type="text"]{padding:10px;border-radius:8px;border:1px solid #d8e6f4;width:220px;}
+    button{background:var(--accent);color:#fff;border:0;padding:10px 12px;border-radius:8px;cursor:pointer;}
+    main{display:grid;grid-template-columns:420px 1fr;gap:12px;padding:14px;}
+    .panel{background:var(--card-bg);border-radius:10px;padding:12px;box-shadow:0 8px 20px rgba(8,30,50,0.06);max-height:calc(100vh - 120px);overflow:auto;}
+    #map{height:calc(100vh - 120px);border-radius:10px;}
+    .badge{background:#eef7ff;color:var(--accent);padding:6px 10px;border-radius:999px;font-weight:700;}
+    .item{padding:10px;border:1px solid #f0f4f8;border-radius:8px;margin-bottom:8px;background:#fff;}
+    .meta{color:var(--muted);font-size:13px;}
+    footer{padding:10px 14px;text-align:center;color:var(--muted);font-size:13px;}
+    @media (max-width:900px){main{grid-template-columns:1fr;}#map{height:320px}}
+    .icon-dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:8px;vertical-align:middle;}
+    .school{background:#4caf50}.hospital{background:#e53935}.hotel{background:#ff9800}
+    a.link{color:var(--accent);text-decoration:none;font-weight:600}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kerala Nearby — Schools, Hospitals & Hotels (5 km)</h1>
+    <div class="controls">
+      <input id="cityInput" type="text" placeholder="Enter city/town in Kerala (e.g. Kottayam)">
+      <button id="searchBtn">Search</button>
+      <small style="color:#666;font-size:12px">Data: OpenStreetMap</small>
+    </div>
+  </header>
+
+  <main>
+    <aside class="panel">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
+        <div class="badge" id="status">Idle</div>
+        <div style="flex:1">
+          <div id="placeName" style="font-weight:700">Enter a city name</div>
+          <div class="meta" id="placeCoords">—</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:8px"><label style="font-weight:700">Filters</label>
+        <div style="display:flex;gap:8px;margin-top:6px">
+          <label><input id="chkSchool" type="checkbox" checked> Schools</label>
+          <label><input id="chkHospital" type="checkbox" checked> Hospitals</label>
+          <label><input id="chkHotel" type="checkbox" checked> Hotels</label>
+        </div>
+      </div>
+
+      <div id="results"></div>
+    </aside>
+
+    <section>
+      <div id="map" class="panel"></div>
+    </section>
+  </main>
+
+  <footer>
+    Uses Nominatim + Overpass (OpenStreetMap). For heavy use host your own services. Replace CONTACT_EMAIL in the script with your contact email.
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  const CONTACT_EMAIL = "gideonskerala@gmail.com"; // replace for polite API usage
+  const map = L.map('map').setView([10.8505,76.2711],7);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+  const group = L.featureGroup().addTo(map);
+
+  // simple icons
+  const icons = {
+    school: L.divIcon({html: '<span class="icon-dot school"></span>', iconSize:[12,12]}),
+    hospital: L.divIcon({html: '<span class="icon-dot hospital"></span>', iconSize:[12,12]}),
+    hotel: L.divIcon({html: '<span class="icon-dot hotel"></span>', iconSize:[12,12]})
+  };
+
+  function status(t){ document.getElementById('status').textContent = t; }
+  function escapeHtml(s=''){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function haversine(lat1,lon1,lat2,lon2){const r=6371000;const toRad=x=>x*Math.PI/180;const dLat=toRad(lat2-lat1);const dLon=toRad(lon2-lon1);const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;return 2*r*Math.asin(Math.sqrt(a));}
+
+  document.getElementById('searchBtn').addEventListener('click', ()=>{
+    const city = document.getElementById('cityInput').value.trim();
+    if(!city){ alert('Enter a city/town name in Kerala.'); return; }
+    geocodeCity(city);
+  });
+
+  async function geocodeCity(city){
+    status('Geocoding…');
+    const q = encodeURIComponent(city + ', Kerala, India');
+    const url = `https://nominatim.openstreetmap.org/search?q=${q}&format=jsonv2&limit=1&addressdetails=1&email=${encodeURIComponent(CONTACT_EMAIL)}`;
+    try{
+      const res = await fetch(url);
+      if(!res.ok) throw new Error('Geocode failed: ' + res.status);
+      const js = await res.json();
+      if(!js || js.length===0){ status('Idle'); document.getElementById('placeName').textContent='No location found'; return; }
+      const loc = js[0];
+      const lat = parseFloat(loc.lat), lon = parseFloat(loc.lon);
+      document.getElementById('placeName').textContent = loc.display_name || city + ', Kerala';
+      document.getElementById('placeCoords').textContent = `Lat ${lat.toFixed(6)}, Lon ${lon.toFixed(6)}`;
+      runOverpass(lat,lon, city);
+    }catch(e){
+      console.error(e); status('Idle'); alert('Geocode error: ' + e.message);
+    }
+  }
+
+  async function runOverpass(lat, lon, label){
+    status('Querying OSM…');
+    document.getElementById('results').innerHTML = '';
+    group.clearLayers();
+    const radius = 5000;
+    const q = `[out:json][timeout:180];(node(around:${radius},${lat},${lon})["amenity"="school"];way(around:${radius},${lat},${lon})["amenity"="school"];relation(around:${radius},${lat},${lon})["amenity"="school"];node(around:${radius},${lat},${lon})["amenity"="hospital"];way(around:${radius},${lat},${lon})["amenity"="hospital"];relation(around:${radius},${lat},${lon})["amenity"="hospital"];node(around:${radius},${lat},${lon})["tourism"~"hotel|guest_house|hostel|apartment"];way(around:${radius},${lat},${lon})["tourism"~"hotel|guest_house|hostel|apartment"];relation(around:${radius},${lat},${lon})["tourism"~"hotel|guest_house|hostel|apartment"];);out center tags;`;
+    try{
+      const res = await fetch('https://overpass-api.de/api/interpreter', {method:'POST',body:q,headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}});
+      if(!res.ok) throw new Error('Overpass error ' + res.status);
+      const data = await res.json();
+      processData(data, lat, lon);
+    }catch(e){ console.error(e); status('Idle'); document.getElementById('results').innerHTML = '<div class="item"><strong>Error querying OSM.</strong></div>'; }
+  }
+
+  function processData(data, lat0, lon0){
+    status('Processing…');
+    if(!data || !data.elements || data.elements.length===0){ status('Idle'); document.getElementById('results').innerHTML='<div class="item"><strong>No results within 5 km.</strong></div>'; map.setView([lat0,lon0],13); return; }
+    const items = [];
+    for(const el of data.elements){
+      const tags = el.tags || {};
+      let name = tags.name || '(no name)';
+      let lat = null, lon = null;
+      if(el.type==='node'){ lat = el.lat; lon = el.lon; }
+      else if(el.center){ lat = el.center.lat; lon = el.center.lon; }
+      if(lat==null) continue;
+      let category = 'other';
+      if(tags.amenity==='school') category='school';
+      else if(tags.amenity==='hospital' || tags.healthcare==='hospital') category='hospital';
+      else if(tags.tourism && /hotel|guest_house|hostel|apartment/.test(tags.tourism)) category='hotel';
+      const city = tags['addr:city'] || tags['addr:town'] || tags['addr:village'] || '';
+      const distance = haversine(lat0, lon0, lat, lon);
+      items.push({id: el.type + '/' + el.id, name, lat, lon, category, city, tags, distance});
+    }
+    const chkSchool = document.getElementById('chkSchool').checked;
+    const chkHospital = document.getElementById('chkHospital').checked;
+    const chkHotel = document.getElementById('chkHotel').checked;
+    let filtered = items.filter(it => (it.category==='school' && chkSchool) || (it.category==='hospital' && chkHospital) || (it.category==='hotel' && chkHotel));
+    filtered.sort((a,b)=>a.distance-b.distance);
+    document.getElementById('placeCoords').textContent = `Lat ${lat0.toFixed(6)}, Lon ${lon0.toFixed(6)} — ${filtered.length} results`;
+    group.clearLayers();
+    const byCat = {school:[], hospital:[], hotel:[]};
+    for(const it of filtered){
+      byCat[it.category].push(it);
+      const marker = L.marker([it.lat, it.lon], {icon: icons[it.category]}).bindPopup(`<strong>${escapeHtml(it.name)}</strong><br>${escapeHtml(it.category)} • ${escapeHtml(it.city||'')}<br>${(it.distance/1000).toFixed(2)} km<br><a href="https://www.openstreetmap.org/${it.id.split('/')[0]}/${it.id.split('/')[1]}" target="_blank">Open OSM</a>`);
+      marker.addTo(group);
+    }
+    // center + radius
+    L.circle([lat0,lon0], {radius:5000, color:'#0b6fb9', fill:false}).addTo(group);
+    L.circleMarker([lat0,lon0], {radius:6, color:'#0b6fb9', fillOpacity:0.9}).addTo(group);
+    if(group.getLayers().length) map.fitBounds(group.getBounds(), {padding:[40,40]}); else map.setView([lat0,lon0],13);
+    const resultsEl = document.getElementById('results');
+    resultsEl.innerHTML = '';
+    for(const cat of ['school','hospital','hotel']){
+      const arr = byCat[cat];
+      if(!arr || arr.length===0) continue;
+      const sec = document.createElement('div');
+      sec.innerHTML = `<h2 style="margin:8px 0 6px 0">${cat.charAt(0).toUpperCase()+cat.slice(1)}s — ${arr.length}</h2>`;
+      for(const it of arr){
+        const div = document.createElement('div'); div.className='item';
+        div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><div><h3 style="margin:0">${escapeHtml(it.name)}</h3><div class="meta">${escapeHtml(it.city|| (it.tags['addr:district']||''))}</div></div><div style="text-align:right"><div style="font-weight:700">${(it.distance/1000).toFixed(2)} km</div><div style="margin-top:8px"><a class="link" href="https://www.openstreetmap.org/${it.id.split('/')[0]}/${it.id.split('/')[1]}" target="_blank">Open OSM</a></div></div></div>`;
+        div.addEventListener('click', ()=>map.setView([it.lat,it.lon],16));
+        sec.appendChild(div);
+      }
+      resultsEl.appendChild(sec);
+    }
+    status(filtered.length + ' results');
+  }
+  </script>
+</body>
+</html>
